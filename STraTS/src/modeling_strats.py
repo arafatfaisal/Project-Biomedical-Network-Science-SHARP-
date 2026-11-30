@@ -163,10 +163,7 @@ class Strats(TimeSeriesModel):
         contextual_emb = self.transformer(triplet_emb, obs_mask) 
         # fusion attention
         attention_weights = self.fusion_att(contextual_emb, obs_mask)[:,:,None]
-        if self.args.model_type=='istrats':
-            ts_emb = (triplet_emb*attention_weights).sum(dim=1)
-        else:
-            ts_emb = (contextual_emb*attention_weights).sum(dim=1)
+        ts_emb = (contextual_emb*attention_weights).sum(dim=1)
         # concat demo and ts_emb
         ts_demo_emb = torch.cat((ts_emb, demo_emb), dim=-1)
         # prediction/loss

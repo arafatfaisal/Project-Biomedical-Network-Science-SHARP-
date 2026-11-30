@@ -74,13 +74,8 @@ class Dataset:
         data = self.get_static_data(data)
 
         # Trim to max len.
-        if args.model_type in ['strats', 'istrats']:
-            data = data.sample(frac=1)
-            data = data.groupby('ts_id').head(args.max_obs)
-        elif args.model_type in ['grud', 'interpnet']:
-            timestamps = data[['ts_id','minute']].drop_duplicates().sample(frac=1)
-            timestamps = timestamps.groupby('ts_id').head(args.max_timesteps)
-            data = data.merge(timestamps, on=['ts_id','minute'], how='inner')
+        data = data.sample(frac=1)
+        data = data.groupby('ts_id').head(args.max_obs)
 
         # normalize if not aggregating, also get max_minute for strats
         args.finetune = args.load_ckpt_path is not None
@@ -88,7 +83,7 @@ class Dataset:
             pt_var_path = os.path.join(os.path.dirname(args.load_ckpt_path), 
                                        'pt_saved_variables.pkl')
             variables, means_stds, max_minute = pickle.load(open(pt_var_path,'rb'))
-        if args.model_type in ['strats','istrats','grud','interpnet']:
+        if args.model_type == 'strats':
             if not(args.finetune):
                 means_stds = data.loc[data.ts_id.isin(train_ids)].groupby(
                                     'variable').agg({'value':['mean', 'std']})
@@ -242,19 +237,23 @@ class Dataset:
     def get_batch(self, ind=None):
         if ind is None:
             ind = self.train_cycler.get_batch_ind()
-        if self.args.model_type in ['strats', 'istrats']:
-            return self.get_batch_strats(ind)
-        elif self.args.model_type=='grud':
-            return self.get_batch_grud(ind)
-        elif self.args.model_type=='interpnet':
-            return self.get_batch_interpnet(ind)
-        elif self.args.model_type in ['gru', 'tcn', 'sand']:
-            return {'ts':torch.FloatTensor(self.X[ind]),
-                    'demo':torch.FloatTensor(self.demo[ind]), 
-                    'labels':torch.FloatTensor(self.y[ind])}
-        
-        
-    def get_batch_grud(self, ind):
+        return self.get_batch_strats(ind)
+
+    def get_batch_strats(self, ind):
+        demo = torch.FloatTensor(self.demo[ind])  # N,D
+        num_obs = [len(self.values[i]) for i in ind]
+        max_obs = max(num_obs)
+        pad_lens = max_obs-np.array(num_obs)
+        values = [self.values[i]+[0]*(l) for i,l in zip(ind,pad_lens)]
+        times = [self.times[i]+[0]*(l) for i,l in zip(ind,pad_lens)]
+        varis = [self.varis[i]+[0]*(l) for i,l in zip(ind,pad_lens)]
+        values, times = torch.FloatTensor(values), torch.FloatTensor(times)
+        varis = torch.IntTensor(varis)
+        obs_mask = [[1]*l1+[0]*l2 for l1,l2 in zip(num_obs,pad_lens)]
+        obs_mask = torch.IntTensor(obs_mask)
+        return {'values':values, 'times':times, 'varis':varis,
+                'obs_mask':obs_mask, 'demo':demo,
+                'labels':torch.FloatTensor(self.y[ind])}
         deltas = [self.deltas[i] for i in ind]
         values = [self.values[i] for i in ind]
         masks = [self.mask[i] for i in ind]

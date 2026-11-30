@@ -24,14 +24,14 @@ def parse_args() -> argparse.Namespace:
 
     # model related arguments
     parser.add_argument('--model_type', type=str, default='strats',
-                        choices=['strats','istrats'])
+                        choices=['strats'])
     parser.add_argument('--load_ckpt_path', type=str, default=None)
     parser.add_argument('--max_obs', type=int, default=880)
 
-    # strats and istrats
-    parser.add_argument('--hid_dim', type=int, default=32)
+    # strats model hyperparameters
+    parser.add_argument('--hid_dim', type=int, default=64)
     parser.add_argument('--num_layers', type=int, default=2)
-    parser.add_argument('--num_heads', type=int, default=4)
+    parser.add_argument('--num_heads', type=int, default=16)
     parser.add_argument('--dropout', type=float, default=0.2)
     parser.add_argument('--attention_dropout', type=float, default=0.2)
 
@@ -89,7 +89,7 @@ if __name__ == "__main__":
     dataset = PretrainDataset(args) if args.pretrain==1 else Dataset(args)
 
     # load model
-    model_class = {'strats':Strats, 'istrats':Strats}
+    model_class = {'strats':Strats}
     model = model_class[args.model_type](args)
     model.to(args.device)
     count_parameters(args.logger, model)

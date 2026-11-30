@@ -10,19 +10,13 @@ class TimeSeriesModel(nn.Module):
         super().__init__()
         self.args = args
 
-        if args.model_type != 'istrats':
-            self.demo_emb = nn.Sequential(
+        self.demo_emb = nn.Sequential(
                 nn.Linear(args.D, args.hid_dim * 2),
                 nn.Tanh(),
                 nn.Linear(args.hid_dim * 2, args.hid_dim)
             )
 
-        if args.model_type == 'istrats':
-            ts_demo_emb_size = args.hid_dim + args.D
-        elif args.model_type == 'sand':
-            ts_demo_emb_size = args.hid_dim * args.M + args.hid_dim
-        else:
-            ts_demo_emb_size = args.hid_dim * 2
+        ts_demo_emb_size = args.hid_dim * 2
 
         self.pretrain = args.pretrain == 1
         self.finetune = args.load_ckpt_path is not None
