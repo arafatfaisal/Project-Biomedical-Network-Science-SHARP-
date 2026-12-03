@@ -60,6 +60,7 @@ class Transformer(nn.Module):
         self.h = args.num_heads
         self.dk = self.d//self.h
         self.all_head_size = self.dk*self.h
+        self.fast_attn = bool(getattr(args, 'fast_attn', 1))
 
         self.Wq = nn.Parameter(self.init_proj((self.N, self.h, self.d, self.dk)), requires_grad=True)
         self.Wk = nn.Parameter(self.init_proj((self.N, self.h, self.d, self.dk)), requires_grad=True)
@@ -95,16 +96,24 @@ class Transformer(nn.Module):
             # q = (x_for_qkv*self.Wq[i][None,:,None,:,:]).sum(dim=-2) # bsz,h,max_len,dk
             # k = (x_for_qkv*self.Wk[i][None,:,None,:,:]).sum(dim=-2) # bsz,h,max_len,dk
             # v = (x_for_qkv*self.Wv[i][None,:,None,:,:]).sum(dim=-2) # bsz,h,max_len,dk
-            A = torch.einsum('bhle,bhke->bhlk', q, k) # bsz,h,max_len,max_len
-            # A = (q[:,:,:,None,:]*k[:,:,None,:,:]).sum(dim=-1) # bsz,h,max_len,max_len
             if self.training:
-                dropout_mask = (torch.rand_like(A)<self.attention_dropout
+                dropout_mask = (torch.rand((bsz,self.h,max_len,max_len),
+                                           device=x.device, dtype=x.dtype)
+                                <self.attention_dropout
                                 ).float()*torch.finfo(x.dtype).min
                 layer_mask = mask+dropout_mask
-            A = A+layer_mask
-            A = torch.softmax(A, dim=-1)
-            v = torch.einsum('bhkl,bhle->bkhe',A,v) # bsz,max_len,h,dk
-            # v = (A[:,:,:,:,None]*v[:,:,None,:,:]).sum(dim=-2).transpose(1,2) # bsz,max_len,h,dk
+            if self.fast_attn:
+                # Fused attention kernel: same maths as the manual version
+                # below (no 1/sqrt(dk) scaling -> scale=1.0, additive mask),
+                # but does not keep the bsz*h*L*L softmax matrix for backward.
+                v = F.scaled_dot_product_attention(q, k, v, attn_mask=layer_mask,
+                                                   scale=1.0) # bsz,h,max_len,dk
+                v = v.transpose(1,2) # bsz,max_len,h,dk
+            else:
+                A = torch.einsum('bhle,bhke->bhlk', q, k) # bsz,h,max_len,max_len
+                A = A+layer_mask
+                A = torch.softmax(A, dim=-1)
+                v = torch.einsum('bhkl,bhle->bkhe',A,v) # bsz,max_len,h,dk
             all_head_op = v.reshape((bsz, max_len, -1))
             all_head_op = torch.matmul(all_head_op, self.Wo[i])
             all_head_op = F.dropout(all_head_op, self.dropout, self.training)
@@ -143,9 +152,9 @@ class Strats(TimeSeriesModel):
         if self.training:
             with torch.no_grad():
                 var_mask = (torch.rand((bsz,self.V), device=device)<=self.dropout).int()
-                for v in range(self.V):
-                    mask_pos = (varis==v).int()*var_mask[:,v:v+1]
-                    obs_mask = obs_mask*(1-mask_pos)
+                # drop every observation whose variable is dropped for that
+                # sample (one gather instead of a Python loop over V variables)
+                obs_mask = obs_mask*(1-var_mask.gather(1, varis.long()))
 
         # demographics embedding
         demo_emb = self.demo_emb(demo) if self.args.model_type=='strats' \

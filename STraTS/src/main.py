@@ -49,6 +49,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--print_train_loss_every', type=int, default=100)
     parser.add_argument('--validate_after', type=int, default=-1)
     parser.add_argument('--validate_every', type=int, default=None)
+    parser.add_argument('--fast_attn', type=int, default=1,
+                        help='1: fused attention kernel (same maths, less memory)')
+    parser.add_argument('--lazy_eval', type=int, default=1,
+                        help='1: evaluate test split only when validation improves '
+                             'and skip the eval_train pass (final results unchanged)')
 
     args = parser.parse_args()
     return args
@@ -120,7 +125,7 @@ if __name__ == "__main__":
     # results before any training
     if args.validate_after<0:
         results = evaluator.evaluate(model, dataset, 'val',  train_step=-1)
-        if not(args.pretrain):
+        if not(args.pretrain) and not(args.lazy_eval):
             evaluator.evaluate(model, dataset, 'eval_train', train_step=-1)
             evaluator.evaluate(model, dataset, 'test', train_step=-1)
     
@@ -157,17 +162,22 @@ if __name__ == "__main__":
         if (num_steps>=args.validate_after) and (num_steps%args.validate_every==0):
             # get metrics on test and validation splits
             val_res = evaluator.evaluate(model, dataset, 'val', train_step=step)
+            curr_val_metric = val_res['loss_neg'] if args.pretrain \
+                                else val_res['auprc']+val_res['auroc']
+            improved = curr_val_metric>best_val_metric
+            test_res = None
             if not(args.pretrain):
-                evaluator.evaluate(model, dataset, 'eval_train', train_step=step)
-                test_res = evaluator.evaluate(model, dataset, 'test', train_step=step)
-            else:
-                test_res = None
+                if args.lazy_eval:
+                    # test result is only used when it is the best-val epoch
+                    if improved:
+                        test_res = evaluator.evaluate(model, dataset, 'test', train_step=step)
+                else:
+                    evaluator.evaluate(model, dataset, 'eval_train', train_step=step)
+                    test_res = evaluator.evaluate(model, dataset, 'test', train_step=step)
             model.train(True)
 
             # Save ckpt if there is an improvement.
-            curr_val_metric = val_res['loss_neg'] if args.pretrain \
-                                else val_res['auprc']+val_res['auroc']
-            if curr_val_metric>best_val_metric:
+            if improved:
                 best_val_metric = curr_val_metric
                 best_val_res, best_test_res = val_res, test_res
                 args.logger.write('\nSaving ckpt at ' + model_path_best)
