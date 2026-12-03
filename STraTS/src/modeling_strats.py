@@ -104,10 +104,13 @@ class Transformer(nn.Module):
                 layer_mask = mask+dropout_mask
             if self.fast_attn:
                 # Fused attention kernel: same maths as the manual version
-                # below (no 1/sqrt(dk) scaling -> scale=1.0, additive mask),
+                # below (no 1/sqrt(dk) scaling, additive mask),
                 # but does not keep the bsz*h*L*L softmax matrix for backward.
-                v = F.scaled_dot_product_attention(q, k, v, attn_mask=layer_mask,
-                                                   scale=1.0) # bsz,h,max_len,dk
+                # (F.scaled_dot_product_attention divides q.k by sqrt(dk);
+                # multiplying q by sqrt(dk) first cancels that, so this also
+                # works on torch<2.1, which has no `scale` argument.)
+                v = F.scaled_dot_product_attention(q*(self.dk**0.5), k, v,
+                                                   attn_mask=layer_mask) # bsz,h,max_len,dk
                 v = v.transpose(1,2) # bsz,max_len,h,dk
             else:
                 A = torch.einsum('bhle,bhke->bhlk', q, k) # bsz,h,max_len,max_len
