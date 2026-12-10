@@ -1,3 +1,30 @@
+"""STraTS (supervised) with two attention modes: learned (baseline) and fixed (FAST).
+
+One model class, one switch:
+
+    attention="learned"  -> the original STraTS idea: attention weights are
+                            learned from queries and keys (the baseline).
+    attention="fixed"    -> FAST: attention weights come from fixed similarity
+                            formulas (see fixed_attention.py). There are no
+                            query/key matrices. Only embeddings, the value and
+                            output projections, (optionally) the feed-forward
+                            block, the fusion layer and the classifier are learned.
+
+Pipeline (paper, Section 3.2):
+    1. embed every (time, variable, value) triplet   -> TripletEmbedding
+    2. let the triplets exchange information         -> Layer x n_layers
+    3. fuse all triplets into ONE vector per patient  -> FusionAttention
+    4. concatenate with the demographics vector and classify
+
+Inputs of forward() (all padded to the same length n; B = batch size):
+    times_hours (B, n) float   time in hours since admission
+    values      (B, n) float   measured value (already standardised per variable)
+    varis       (B, n) long    variable id in [0, num_vars)
+    obs_mask    (B, n)         1 = real observation, 0 = padding
+    demo        (B, demo_dim)  static features (age, gender, ...)
+Output: logits (B,)  -> use BCEWithLogitsLoss; probability = sigmoid(logit).
+"""
+
 import math
 
 import torch
@@ -8,10 +35,16 @@ from fixed_attention import build_fixed_attention
 NEG = -1e9  # 'minus infinity' that stays finite, so softmax never gives NaN
 
 
-
+# --------------------------------------------------------------------------- #
 # 1. Embeddings
-
+# --------------------------------------------------------------------------- #
 class CVE(nn.Module):
+    """Continuous Value Embedding: turns ONE number into d numbers.
+
+    A tiny network  x -> U * tanh(W x + b)  with one input, floor(sqrt(d))
+    hidden units and d outputs (paper, Section 3.2.1). It is learned, so the
+    model decides how to represent a lab value or a time, without bucketing.
+    """
 
     def __init__(self, d):
         super().__init__()
@@ -39,9 +72,9 @@ class TripletEmbedding(nn.Module):
                 + self.value_cve(values))
 
 
-
+# --------------------------------------------------------------------------- #
 # 2. Attention (two kinds) and the layer that uses it
-
+# --------------------------------------------------------------------------- #
 class LearnedAttention(nn.Module):
     """Standard multi-head self-attention (the baseline)."""
 
@@ -72,7 +105,12 @@ class LearnedAttention(nn.Module):
 
 
 class FixedAttention(nn.Module):
-    
+    """Attention with PRE-DEFINED weights (no queries, no keys).
+
+    A has shape (B, H, n, n): one fixed similarity matrix per head. Each head
+    takes a weighted sum of its slice of the value vectors, the heads are
+    concatenated and projected (GraFix++, Eq. 7 and 11).
+    """
 
     def __init__(self, d):
         super().__init__()
@@ -112,8 +150,9 @@ class Layer(nn.Module):
         return x
 
 
+# --------------------------------------------------------------------------- #
 # 3. Fusion: many triplet vectors -> one patient vector
-
+# --------------------------------------------------------------------------- #
 class FusionAttention(nn.Module):
     """Learns one weight per observation and returns the weighted average
     (paper, Eq. 4-6). Padding gets weight 0."""
@@ -130,13 +169,28 @@ class FusionAttention(nn.Module):
         return (alpha.unsqueeze(-1) * c).sum(dim=1), alpha   # (B, d), (B, n)
 
 
+# --------------------------------------------------------------------------- #
 # 4. The full model
+# --------------------------------------------------------------------------- #
 class STraTS(nn.Module):
     def __init__(self, num_vars, demo_dim, d=64, n_layers=2, n_heads=4,
                  attention="learned", fixed_heads=None, row_normalize=False,
                  dropout=0.2, attn_dropout=0.2, var_dropout=0.0, ffn=True,
                  scale=True, time_scale_hours=48.0):
-       
+        """
+        attention      "learned" (baseline) or "fixed" (FAST).
+        n_heads        number of heads for learned attention.
+        fixed_heads    list of head specs for fixed attention (see
+                       fixed_attention.build_fixed_attention). The number of
+                       heads is len(fixed_heads); d must be divisible by it.
+        row_normalize  fixed attention: make every row sum to 1 or not.
+        var_dropout    training only: probability of hiding ALL measurements of
+                       a variable for a patient (0 = off; the paper does not
+                       use it, the public repo does).
+        ffn            keep the feed-forward block inside each layer.
+        scale          learned attention: divide scores by sqrt(d/h) (paper Eq. 1).
+        time_scale_hours  hours that map to 1.0 before the time embedding.
+        """
         super().__init__()
         assert attention in ("learned", "fixed")
         if attention == "fixed":
@@ -158,7 +212,8 @@ class STraTS(nn.Module):
 
     def forward(self, times_hours, values, varis, obs_mask, demo,
                 head_mask=None, return_attention=False):
-        
+        """head_mask: tensor (H,) of 0/1, fixed attention only. A 0 switches that
+        head off (used for the head-masking experiment)."""
         if head_mask is not None and self.attention != "fixed":
             raise ValueError("head_mask only works with attention='fixed'")
         obs_mask = obs_mask.float()

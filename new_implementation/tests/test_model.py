@@ -1,4 +1,4 @@
-
+"""Tests for model.py. Run:  python tests/test_model.py   (from anywhere)"""
 import os
 import sys
 

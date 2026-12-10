@@ -1,4 +1,28 @@
+"""Fixed (non-learnable) attention matrices for irregular clinical time series.
 
+FAST project: instead of learning attention from queries and keys, every head
+uses a similarity matrix computed directly from the data by a fixed formula.
+The matrices are built ON THE FLY for each batch (no parameters, no storage).
+
+CONVENTIONS (shared by every function in this file)
+---------------------------------------------------
+B  = batch size (number of patients)
+n  = padded number of observations (longest patient in the batch)
+V  = number of clinical variables
+
+times_hours : FloatTensor (B, n)  time of each observation in HOURS since admission
+varis       : LongTensor  (B, n)  variable id of each observation, in [0, V)
+obs_mask    : FloatTensor/IntTensor (B, n)  1 = real observation, 0 = padding
+
+Every matrix A has shape (B, n, n). A[b, i, j] says how much observation i of
+patient b attends to observation j.
+
+PADDING RULE: if observation i or observation j is padding, A[b, i, j] = 0.
+Padded positions never contribute to anything.
+
+Memory: one (B, H, n, n) float32 tensor. For B=16, n=880, H=4 that is about
+200 MB, which is fine for one batch (storing all patients would not be).
+"""
 
 import torch
 
@@ -25,7 +49,14 @@ def temporal_proximity(times_hours, obs_mask, tau_hours):
 
 
 def same_variable(varis, obs_mask, times_hours=None, tau_hours=None, causal=False):
-    
+    """Head type (ii): history of the same variable.
+
+    Base rule: A[b, i, j] = 1 if observations i and j measure the same variable.
+    tau_hours (needs times_hours): multiply by exp(-|t_i - t_j| / tau_hours) so
+        that recent measurements of the same variable count more.
+    causal=True (needs times_hours): observation i only attends to observations
+        that are not later than itself (A = 0 where t_j > t_i).
+    """
     A = (varis[:, :, None] == varis[:, None, :]).float()
     if tau_hours is not None:
         dt = (times_hours[:, :, None] - times_hours[:, None, :]).abs()
@@ -60,7 +91,19 @@ def measurement_pattern(times_hours, varis, obs_mask, num_vars, window_hours):
 @torch.no_grad()
 def build_fixed_attention(times_hours, varis, obs_mask, num_vars, heads,
                           row_normalize=False):
-   
+    """Stack several heads into one tensor of shape (B, H, n, n).
+
+    `heads` is a list of dicts, one per head, in this order, for example:
+        [{"type": "temporal", "tau": 1.0},
+         {"type": "temporal", "tau": 6.0},
+         {"type": "same_variable", "causal": False, "tau": None},
+         {"type": "pattern", "window": 2.0}]
+    Head h of the output corresponds to heads[h].
+
+    row_normalize=True divides every real row by its sum so that it sums to 1
+    (padded rows stay all zeros). GraFix++ does NOT normalise, so keep this
+    switchable and test both.
+    """
     mats = []
     for spec in heads:
         kind = spec["type"]

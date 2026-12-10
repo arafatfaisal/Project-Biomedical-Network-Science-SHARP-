@@ -1,4 +1,15 @@
+"""Tests for fixed_attention.py with small examples you can check by hand.
 
+Run from anywhere:   python tests/test_fixed_attention.py
+(or with pytest:     pytest tests)
+
+Example used in most tests (one patient, 3 real observations + 1 padded):
+
+    obs index :   0     1     2     3(padding)
+    time (h)  :   0     1     3     0
+    variable  :   0     1     0     0
+    obs_mask  :   1     1     1     0
+"""
 import math
 import os
 import sys
