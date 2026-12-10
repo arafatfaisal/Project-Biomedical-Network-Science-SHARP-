@@ -1,4 +1,4 @@
-"""Training / evaluation script for own supervised STraTS and FAST (fixed attention).
+"""Training / evaluation script
 
 Example (learned baseline):
   python train.py --data ../STraTS/data/processed/physionet_2012.pkl --attention learned

@@ -10,7 +10,7 @@ One model class, one switch:
                             output projections, (optionally) the feed-forward
                             block, the fusion layer and the classifier are learned.
 
-Pipeline (paper, Section 3.2):
+Pipeline:
     1. embed every (time, variable, value) triplet   -> TripletEmbedding
     2. let the triplets exchange information         -> Layer x n_layers
     3. fuse all triplets into ONE vector per patient  -> FusionAttention

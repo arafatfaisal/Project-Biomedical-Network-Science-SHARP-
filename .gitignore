@@ -60,3 +60,12 @@ htmlcov/
 
 # Miniconda installer
 Miniconda3-latest-Windows-x86_64.exe
+
+*.pkl
+outputs/
+__pycache__/
+.pytest_cache/
+*.zip
+*.exe
+.claude/
+*.patch
