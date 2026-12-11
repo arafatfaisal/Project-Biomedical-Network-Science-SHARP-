@@ -74,9 +74,7 @@ PhysioNet-2012, test set, 50% of the training labels, 10 runs (different split a
 | STraTS paper (supervised, 10 runs) | n/a | 0.835 ± 0.009 | 0.467 ± 0.023 | 0.471 ± 0.017 | n/a |
 | Own STraTS (learned attention) | 83,745 | 0.834 ± 0.009 | 0.455 ± 0.017 | 0.470 ± 0.013 | 5.0 s |
 | **FAST** (4 fixed heads, row-normalized) | 67,617 | 0.835 ± 0.004 | 0.456 ± 0.014 | 0.462 ± 0.012 | 2.0 s |
-| Control: 4 uniform heads | 67,617 | 0.830 ± 0.008 | 0.447 ± 0.016 | 0.449 ± 0.015 | 1.4 s |
-
-The control row is preliminary (7 of 10 runs finished at the time of writing; update from `aggregate.py outputs/paper`).
+| Control: 4 uniform heads (row-normalized) | 67,617 | 0.833 ± 0.009 | 0.455 ± 0.019 | 0.455 ± 0.017 | 1.4 s |
 
 Matrix building takes about 9 ms per batch (about 100 batches per epoch), so roughly 0.9 s of the 2.0 s FAST epoch.
 Excluding it (as GraFix++ does) the epoch takes about 1.1 s.
@@ -97,10 +95,18 @@ Drop in test score when one head is switched off after training:
 
 ## Conclusions and limitations
 
-- The self learned STraTS reproduces the published numbers within one standard deviation.
+- The own learned STraTS reproduces the published numbers within one standard deviation.
 - Fixed attention matches learned attention (no measurable accuracy loss) with 19% fewer parameters and about 2.5 times faster epochs.
 - The same-variable head matters most; the other heads are largely redundant.
-- The uniform control is only slightly worse than the similarity heads, so the specific similarity formulas contribute little; most performance comes from the embeddings, feed-forward layers and the learned fusion attention.
+- The uniform control (equal attention between all observations, no similarity formula) performs the same as FAST and as the learned model within noise, and is faster (1.4 s per epoch). The specific similarity formulas therefore do not contribute a measurable gain on this task; most of the performance comes from the embeddings, feed-forward layers and the learned fusion attention. The head-masking result (the same-variable head matters after training) shows what the trained model uses, not what is needed: a model trained with uniform heads compensates.
 
+Limitations: one dataset and one task (PhysioNet-2012 mortality); hyperparameters were not tuned for FAST;
+total training time to convergence is not yet compared; the speed advantage is measured against our own plain learned-attention
+implementation, not an optimized one; matrices are still n×n per head, so memory is not reduced; matrices are built per batch,
+not precomputed once (the cost is reported separately); head masking after training does not show what a model trained
+without those heads would do.
 
+## Use of AI assistance
 
+Parts of the code, tests and scripts were written with the help of Claude (Anthropic), with the supervisor's permission.
+The code was run, tested and reviewed by the author.
