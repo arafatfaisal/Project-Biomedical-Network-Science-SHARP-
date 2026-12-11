@@ -165,7 +165,7 @@ def main(argv=None):
     if a.attention == "fixed":
         # cost of building the fixed matrices (no parameters): measured on 20 train batches
         times = []
-        for k, (_, b) in enumerate(ds.iter_batches("train", a.batch_size, shuffle=False, device=device)):
+        for k, (_, b) in enumerate(ds.iter_batches("train", a.batch_size, shuffle=True, rng=np.random.RandomState(0), device=device)):
             if k >= 20:
                 break
             if device.type == "cuda": torch.cuda.synchronize()
