@@ -116,9 +116,13 @@ def build_fixed_attention(times_hours, varis, obs_mask, num_vars, heads,
         elif kind == "pattern":
             A = measurement_pattern(times_hours, varis, obs_mask, num_vars,
                                     spec["window"])
+        elif kind == "uniform":
+            # control head: every real observation attends equally to every other
+            A = pair_mask(obs_mask)
         else:
             raise ValueError(f"unknown head type: {kind!r}")
         if row_normalize:
             A = A / A.sum(dim=-1, keepdim=True).clamp(min=_EPS)
         mats.append(A)
     return torch.stack(mats, dim=1)
+
